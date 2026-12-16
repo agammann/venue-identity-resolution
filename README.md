@@ -2,55 +2,64 @@
 
 [![Identity checks](https://github.com/agammann/venue-identity-resolution/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/agammann/venue-identity-resolution/actions/workflows/ci.yml)
 
-**Two guests share a phone number. Which one bought the ticket?** A SQL rule can use a second, unique contact to settle the question. When the evidence conflicts, the guest stays unassigned. This demo uses a fictional loyalty roster and synthetic ticketing and concessions records.
+**Two loyalty members share a phone number. Which one bought the ticket?** In this example, a unique email can settle the question. When the evidence conflicts, the guest stays unassigned.
 
-## Run the example
+[Python](arena.py) loads three small, synthetic CSV files. [SQLite](resolve.sql) matches ticketing and concessions records against the loyalty roster. Independent labels are used only to score the result.
 
-Use Python 3.11 with its built-in SQLite library. No packages, database server or online account are needed. If you downloaded a ZIP, open the extracted folder and start with the Python commands.
+## Run the demo
+
+Use Python 3.11 or 3.12 with its built-in SQLite library. No additional packages or database server are needed.
+
+If you have Git, run the two commands below. If you use a [ZIP download](https://github.com/agammann/venue-identity-resolution/archive/refs/heads/main.zip), extract it and open a terminal in the folder containing this README and skip to the Python commands.
 
 ```sh
 git clone https://github.com/agammann/venue-identity-resolution.git
 cd venue-identity-resolution
+```
+
+Run the demo and tests. If your Python command is `python3.11` on macOS or Linux, or `py -3.11` on Windows, substitute it for `python` on both lines.
+
+```sh
 python -B arena.py
 python -B -m unittest -v
 ```
 
-The [demo](arena.py) loads [six members](profiles.csv) and [14 guest records](guests.csv) into an in-memory database, applies the [SQL rules](resolve.sql), then compares its decisions with [independent labels](truth.csv). It prints no emails or phone numbers.
+The demo prints a decision per guest, status counts and scores. The test output should end with `Ran 12 tests` and `OK`.
 
 ## Follow a decision
 
-| Guest | Evidence | Decision |
-| --- | --- | --- |
-| Ticketing 02 | Two members share the phone. Only L2 has the email. | Match L2 |
-| Ticketing 03 | Same shared phone, no email | Hold for review |
-| Ticketing 04 | The email belongs to L1 and the phone to L4 | Hold for review |
-| Concessions 01 | A unique phone, no email | Match L1 |
+Compare [ticketing guests 02 and 03](guests.csv) with [members L2 and L3](profiles.csv). Both guests provided the same shared phone number. Only guest 02 supplied a matching email.
 
-To see why a match is withheld, compare the `reason`, `emails`, `phones` and `pairs` columns. A single common owner of two shared identifiers still needs review. [The tests](test_arena.py) cover this case and check that reversing the input does not change decisions.
+| Source and guest | Email owners | Phone owners | Owners of both | Result |
+| --- | ---: | ---: | ---: | --- |
+| ticketing 02 | 1 | 2 | 1 | Match L2 |
+| ticketing 03 | 0 | 2 | 0 | Ambiguous, shared phone |
+| ticketing 04 | 1 | 1 | 0 | Ambiguous, different owners |
+| concessions 01 | 0 | 1 | 0 | Match L1 |
 
-## Expected results
+These counts appear as `emails`, `phones` and `pairs` in the output. The report shows IDs and counts without printing contact values. An ambiguous record is a candidate for manual review. The demo leaves it unassigned.
 
-**7 matched, 4 ambiguous and 3 unmatched**. Each guest needs one independent label. A blank member ID in the labels means there is no true loyalty link.
+## Check the scores
 
-| Measure | Calculation | Result |
+Expect **7 matched, 4 ambiguous and 3 unmatched** across 14 guests and six profiles. The final line reports fractions. The percentages below are rounded.
+
+| Measure | Calculation | Value |
 | --- | --- | ---: |
-| Coverage | 7 assignments / 14 guests | 50% |
-| Precision | 7 correct / 7 assignments | 100% |
-| Recall | 7 correct / 11 true links | 63.64% |
+| Coverage | 7 assignments / 14 guests | 0.5 (50%) |
+| Precision | 7 correct / 7 assignments | 1.0 (100%) |
+| Recall | 7 correct / 11 true links | 0.63636… (63.64%) |
 
-The four ambiguous guests all have true links. Holding them for review avoids guessing and reduces recall. These scores describe this small fixture only. A wrong assignment counts as both a false positive and a missed true link. An undefined rate prints as `None`.
+All four ambiguous guests have true links in [the labels](truth.csv). Leaving those cases unresolved costs four matches. A wrong assignment counts as both a false positive and a missed true link. A rate with a zero denominator prints as `None`. These scores describe only this small example.
 
-## Input rules and limits
+## Rules and limits
 
-Each guest has one row keyed by (source, guest). IDs are case-sensitive strings trimmed at the edges. Blank or duplicate keys abort the batch. The same guest ID can occur in both systems.
+- A guest key is `(source, guest)`. IDs are case-sensitive strings, so 01 keeps its leading zero. The same guest ID can occur in different sources. Blank and duplicate keys stop the run.
+- Each guest needs one label. A blank member means no true link. Every other label must name a member of the roster.
+- Only loyalty records provide evidence. One contact must identify exactly one member and any other supplied contact must agree. Two shared contacts alone are insufficient, even if they have just one owner in common.
+- Shared, conflicting or partially recognized contacts are ambiguous. A guest stays unmatched when both contacts are blank, no contact is recognized or either field is malformed. A malformed profile stops the run.
+- Email addresses use `example.test`. The demo lowercases them and keeps tags and dots. Valid phones use `202-555-01xx`, optionally with a US prefix. Spaces, single dots or dashes between groups, and parentheses around `202` are allowed. Ticketing 07 deliberately contains an invalid phone.
 
-Only loyalty profiles supply evidence. Guest records never serve as links between other records.
-
-- **Matched** requires a contact owned by exactly one profile. Every other supplied contact must agree with it. Ticketing 02 has one email owner among two phone owners, so it links to L2.
-- **Ambiguous** covers shared contacts without a unique anchor, disjoint owners (conflict), or one recognized and one unknown contact (partial). These rows stay unassigned.
-- **Unmatched** covers blank, unknown or malformed input. An invalid field vetoes a match. Malformed profile contacts abort the batch.
-
-The fixtures use only example.test and reserved 202-555-01xx numbers. Email is lowercased, with dots and tags preserved. Phones ignore spaces, parentheses, dots, dashes and an optional US prefix. Blank contacts become SQL NULL. These checks are specific to the fictional data. A reused contact can still appear unique in an incomplete roster.
+[The tests](test_arena.py) exercise shared household contacts, duplicate IDs, reversed input order and deliberately incorrect assignments. The rules are specific to this fictional roster. In a real dataset a reused contact can appear unique if records are missing.
 
 ## Related examples
 

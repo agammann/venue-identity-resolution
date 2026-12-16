@@ -48,6 +48,15 @@ class ArenaTests(unittest.TestCase):
         self.assertEqual([d.reason for d in rows], ['invalid', 'unknown'])
         self.assertIsNone(evaluate(rows, TRUTH[:2])['precision'])
 
+    def test_bad_phone_vetoes_email_and_aborts_profiles(self):
+        for phone in ('202)555(0101', '202---555-0101', '(2025550101', '2025550101-'):
+            with self.subTest(phone=phone):
+                guest = ('ticketing', '08', 'quay@example.test', phone)
+                row, = resolve(PROFILES, [guest])
+                self.assertEqual(row[2:5], ('unmatched', None, 'invalid'))
+                with self.assertRaises(ValueError):
+                    resolve([('L1', '', phone)], [])
+
     def test_order_independence(self):
         self.assertEqual(resolve(PROFILES[::-1], GUESTS[::-1]), self.rows)
         self.assertEqual(evaluate(self.rows, TRUTH[::-1]), evaluate(self.rows, TRUTH))
@@ -60,11 +69,26 @@ class ArenaTests(unittest.TestCase):
             resolve(PROFILES * 2, GUESTS)
 
     def test_scores_and_wrong_member(self):
-        self.assertEqual(evaluate(self.rows, TRUTH),
+        self.assertEqual(evaluate(self.rows, TRUTH, PROFILES),
                          dict(tp=7, fp=0, fn=4, coverage=.5, precision=1, recall=7/11))
         wrong = [self.rows[0]._replace(member='L2'), *self.rows[1:]]
         self.assertEqual(evaluate(wrong, TRUTH),
                          dict(tp=6, fp=1, fn=5, coverage=.5, precision=6/7, recall=6/11))
+
+    def test_truth_checks_the_full_roster(self):
+        row = next(d for d in self.rows if d.reason == 'blank')
+        for member in ('L99', 'l1'):
+            with self.assertRaises(ValueError):
+                evaluate([row], [(row.source, row.guest, member)], PROFILES)
+        scores = evaluate([row], [(row.source, row.guest, ' L6 ')], PROFILES)
+        self.assertEqual(scores, dict(tp=0, fp=0, fn=1, coverage=0, precision=None, recall=0))
+
+    def test_undefined_rates(self):
+        self.assertEqual(evaluate([], [], []),
+                         dict(tp=0, fp=0, fn=0, coverage=None, precision=None, recall=None))
+        row = self.rows[0]
+        scores = evaluate([row], [(row.source, row.guest, ' ')], PROFILES)
+        self.assertEqual(scores, dict(tp=0, fp=1, fn=0, coverage=1, precision=0, recall=None))
 
     def test_truth_requires_exact_keys(self):
         for truth in [TRUTH[1:], TRUTH * 2, TRUTH + [('ticketing', '08', '')]]:
