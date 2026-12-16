@@ -1,66 +1,81 @@
-# Customer identity resolution at Harbor Lights Arena
+# Venue identity resolution
 
 [![Identity checks](https://github.com/agammann/venue-identity-resolution/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/agammann/venue-identity-resolution/actions/workflows/ci.yml)
 
-**Two loyalty members share a phone number. Which one bought the ticket?** In this example, a unique email can settle the question. When the evidence conflicts, the guest stays unassigned.
+Match ticketing, concessions or CRM records to a loyalty roster using email and phone. Get a CSV of decisions and a separate list of records that need review. [Python](arena.py) and [SQLite](resolve.sql) run locally, with no external services or additional packages.
 
-[Python](arena.py) loads three small, synthetic CSV files. [SQLite](resolve.sql) matches ticketing and concessions records against the loyalty roster. Independent labels are used only to score the result.
+**[Use your own files](#match-your-own-records)** · [See the public decisions](reports/decisions.csv) · [Open the review queue](reports/review.csv)
 
-## Run the demo
+## Match your own records
 
-Use Python 3.11 or 3.12 with its built-in SQLite library. No additional packages or database server are needed.
+Use Python 3.11 or 3.12. [Download and extract the ZIP](https://github.com/agammann/venue-identity-resolution/archive/refs/heads/main.zip) or clone the repository. Run commands from the folder containing `arena.py`. On Windows, you can use `py -3.11` in place of `python`.
 
-If you have Git, run the two commands below. If you use a [ZIP download](https://github.com/agammann/venue-identity-resolution/archive/refs/heads/main.zip), extract it and open a terminal in the folder containing this README and skip to the Python commands.
+Create a separate folder for your private files. The commands below use a folder named `private` beside the repository. Fill in copies of the header templates from your authorized exports.
+
+| Input | Columns in order | One row per |
+| --- | --- | --- |
+| [profiles.csv](templates/profiles.csv) | `member,email,phone` | Loyalty member, with a unique member ID |
+| [guests.csv](templates/guests.csv) | `source,guest,email,phone` | Record to resolve, unique by source and guest ID |
+| [truth.csv](templates/truth.csv), optional | `source,guest,member` | Independently verified decision, for scoring only |
 
 ```sh
-git clone https://github.com/agammann/venue-identity-resolution.git
-cd venue-identity-resolution
+python arena.py --profiles ../private/profiles.csv --guests ../private/guests.csv --output ../private/decisions.csv --review ../private/review.csv
 ```
 
-Run the demo and tests. If your Python command is `python3.11` on macOS or Linux, or `py -3.11` on Windows, substitute it for `python` on both lines.
+Supply both input paths together. The private run never adds public records or labels. Without `--output`, decisions go to standard output. The summary goes to standard error. Use `--output` to preserve the previous file if validation fails. Both output directories must already exist.
+
+Use IDs that do not contain names, emails or phone numbers. The results contain IDs and counts and omit contact columns. **Treat the mapping as private** even when the IDs look anonymous. Keep customer files outside the repository, including generated reports. Private runs reject the bundled input, template and public report filenames as output destinations. Keep the tracked `data/venues` and `reports` folders for public listings only.
+
+## Read a decision
+
+The output keeps `source` and `guest` so you can join the file back to the source system. Only a matched row gets a `member`. The review file contains all ambiguous and unmatched rows.
+
+| Status | Reason | Meaning |
+| --- | --- | --- |
+| Matched | `unique` | At least one contact has a single owner. Any other supplied contact agrees. |
+| Ambiguous | `shared` | The recognized contacts are shared. Even one common owner of two shared contacts is insufficient. |
+| Ambiguous | `conflict` | Both contacts are known, but their owners do not overlap. |
+| Ambiguous | `partial` | One contact is known and the other is unrecognized. |
+| Unmatched | `invalid` | At least one contact is malformed or unsupported. |
+| Unmatched | `blank` or `unknown` | No contact was supplied, or neither contact is on the roster. |
+
+`emails`, `phones` and `pairs` count members who own the email, phone or both. Only roster entries contribute evidence. One guest cannot link another guest. The tool does not update source systems. A shared or reassigned contact can appear unique in an incomplete roster, so review the results before merging records.
+
+## Prepare the inputs
+
+Use UTF-8 CSV with the exact headers shown above. A byte order mark is accepted. Every input needs at least one data row. Keep empty fields as empty cells.
+
+- **IDs.** Import ID columns as text to retain leading zeroes and punctuation. Keys are case-sensitive. Empty, padded, duplicate or control-character keys stop the run. Different sources may reuse a guest ID.
+- **Email.** The matcher trims outer spaces, lowercases ordinary ASCII addresses and keeps dots and plus tags. Domains must include a dot. Quoted addresses and non-ASCII addresses are unsupported.
+- **Phone.** Use ten-digit North American numbers with an optional `1` or `+1`. Common formats with parentheses, spaces, periods or hyphens are accepted. For other countries, use `+` followed by 7–15 digits including the country code. Extensions are unsupported. A valid format cannot establish current ownership.
+- **Invalid contacts.** A malformed profile contact stops the run. A malformed guest contact blocks the assignment even when the other field matches. Review the source before correcting an invalid field.
+
+SQLite builds the match tables in memory. Allow memory for the full roster, guest records and decisions. Both output files are staged before either destination is replaced. Each replacement is atomic on its own. If the second replacement fails, the first file can already be updated.
+
+## Measure accuracy with reviewed labels
+
+The JSON summary always includes record counts and coverage, the fraction of guests assigned to a member. To measure accuracy, add `--truth ../private/truth.csv` to the private command. Provide one reviewed label for every guest key. A blank member means a confirmed absence of a link. Do not use a blank for an unreviewed case. All nonblank member IDs must exist in the roster.
+
+Labels are used only after matching. Precision is the fraction of assignments that are correct. Recall is the fraction of true links recovered. An incorrect assignment counts as a false positive and a missed true link. An undefined rate is `null`.
+
+## Try it with published venue contacts
+
+The public run compares 13 Washington performing arts venues and organizations with 13 TeenTix listings and two archived theater programs. It uses the same contact rules as a private run. The public `member` column identifies a venue, and `guest` identifies a listing. [Source links and label evidence](data/venues/README.md) are provided for each record.
 
 ```sh
-python -B arena.py
+python arena.py
+```
+
+The [decisions](reports/decisions.csv) include **7 matches, 5 ambiguous listings and 3 unmatched listings**. All eight unresolved listings appear in the [review queue](reports/review.csv).
+
+- **Shared number.** The Francis J. Gaudette Theatre in Issaquah and Everett Performing Arts Center use the [same box office](https://villagetheatre.org/contact/). Neither phone-only listing gets an assignment.
+- **Changed email.** The 2015 [Matilda program](https://encorespotlight.com/wp-content/uploads/2019/07/Matilda-2015-5th-Avenue-Theatre-Encore.pdf#page=38) gives the same phone as [The 5th Avenue Theatre](https://www.5thavenue.org/about/contact/) but a different email. The matcher flags the partial evidence. Both contacts agree in the [2016 program](https://encorespotlight.com/wp-content/uploads/2019/07/Gentlemans-Guide-2016-5th-Avenue-Theatre-Encore.pdf#page=32).
+
+Each of the 15 listings has a manually checked counterpart. The seven assignments agree with their labels, and eight links remain unresolved. This small selection has no verified negative examples, so its scores cannot predict accuracy on customer records.
+
+To regenerate the tracked public reports and run the tests, use these commands.
+
+```sh
+python arena.py --output reports/decisions.csv --review reports/review.csv
 python -B -m unittest -v
 ```
-
-The demo prints a decision per guest, status counts and scores. The test output should end with `Ran 12 tests` and `OK`.
-
-## Follow a decision
-
-Compare [ticketing guests 02 and 03](guests.csv) with [members L2 and L3](profiles.csv). Both guests provided the same shared phone number. Only guest 02 supplied a matching email.
-
-| Source and guest | Email owners | Phone owners | Owners of both | Result |
-| --- | ---: | ---: | ---: | --- |
-| ticketing 02 | 1 | 2 | 1 | Match L2 |
-| ticketing 03 | 0 | 2 | 0 | Ambiguous, shared phone |
-| ticketing 04 | 1 | 1 | 0 | Ambiguous, different owners |
-| concessions 01 | 0 | 1 | 0 | Match L1 |
-
-These counts appear as `emails`, `phones` and `pairs` in the output. The report shows IDs and counts without printing contact values. An ambiguous record is a candidate for manual review. The demo leaves it unassigned.
-
-## Check the scores
-
-Expect **7 matched, 4 ambiguous and 3 unmatched** across 14 guests and six profiles. The final line reports fractions. The percentages below are rounded.
-
-| Measure | Calculation | Value |
-| --- | --- | ---: |
-| Coverage | 7 assignments / 14 guests | 0.5 (50%) |
-| Precision | 7 correct / 7 assignments | 1.0 (100%) |
-| Recall | 7 correct / 11 true links | 0.63636… (63.64%) |
-
-All four ambiguous guests have true links in [the labels](truth.csv). Leaving those cases unresolved costs four matches. A wrong assignment counts as both a false positive and a missed true link. A rate with a zero denominator prints as `None`. These scores describe only this small example.
-
-## Rules and limits
-
-- A guest key is `(source, guest)`. IDs are case-sensitive strings, so 01 keeps its leading zero. The same guest ID can occur in different sources. Blank and duplicate keys stop the run.
-- Each guest needs one label. A blank member means no true link. Every other label must name a member of the roster.
-- Only loyalty records provide evidence. One contact must identify exactly one member and any other supplied contact must agree. Two shared contacts alone are insufficient, even if they have just one owner in common.
-- Shared, conflicting or partially recognized contacts are ambiguous. A guest stays unmatched when both contacts are blank, no contact is recognized or either field is malformed. A malformed profile stops the run.
-- Email addresses use `example.test`. The demo lowercases them and keeps tags and dots. Valid phones use `202-555-01xx`, optionally with a US prefix. Spaces, single dots or dashes between groups, and parentheses around `202` are allowed. Ticketing 07 deliberately contains an invalid phone.
-
-[The tests](test_arena.py) exercise shared household contacts, duplicate IDs, reversed input order and deliberately incorrect assignments. The rules are specific to this fictional roster. In a real dataset a reused contact can appear unique if records are missing.
-
-## Related examples
-
-The [venue warehouse](https://github.com/agammann/venue-data-warehouse) reports revenue and loyalty activity by event. The [settlement pipeline](https://github.com/agammann/venue-airflow-pipeline) tests retries and rollbacks in PostgreSQL. Each example has its own synthetic inputs.

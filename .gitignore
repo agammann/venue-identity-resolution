@@ -1,2 +1,18 @@
 __pycache__/
 .venv/
+
+# Keep customer imports, labels and link maps local.
+/private/
+.env
+.env.*
+*.sqlite*
+*.db
+*.csv
+!/data/venues/profiles.csv
+!/data/venues/guests.csv
+!/data/venues/truth.csv
+!/reports/decisions.csv
+!/reports/review.csv
+!/templates/profiles.csv
+!/templates/guests.csv
+!/templates/truth.csv

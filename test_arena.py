@@ -1,96 +1,320 @@
+import csv
+import io
+import json
+import os
 import sqlite3
+import subprocess
+import sys
+import tempfile
 import unittest
 from collections import Counter
+from pathlib import Path
 
-from arena import evaluate, read, resolve
+from arena import contacts, evaluate, resolve
 
-PROFILES = read('profiles.csv', 'member email phone')
-GUESTS = read('guests.csv', 'source guest email phone')
-TRUTH = read('truth.csv', 'source guest member')
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / 'data' / 'venues'
+REPORTS = ROOT / 'reports'
+INVALID = (ValueError, sqlite3.IntegrityError)
+HEADER = 'source,guest,status,member,reason,emails,phones,pairs'
 
 
-class ArenaTests(unittest.TestCase):
-    def setUp(self):
-        self.rows = resolve(PROFILES, GUESTS)
+def read_rows(name):
+    with (DATA / name).open(encoding='utf-8-sig', newline='') as stream:
+        rows = csv.reader(stream, strict=True)
+        next(rows)
+        return list(map(tuple, rows))
 
-    def test_decisions(self):
-        self.assertEqual(Counter(d.status for d in self.rows),
-                         dict(matched=7, ambiguous=4, unmatched=3))
-        for source, reasons in [
-            ('ticketing', 'unique unique shared conflict blank unknown invalid'),
-            ('concessions', 'unique unique shared partial unique unique unique')
-        ]:
-            group = [d for d in self.rows if d.source == source]
-            self.assertEqual([d.reason for d in group], reasons.split())
-            for d in group:
-                self.assertEqual(d.status == 'matched', d.member is not None)
 
-    def test_household_evidence(self):
-        rows = {(d.source, d.guest): d for d in self.rows}
-        self.assertEqual(rows['ticketing', '02'][3:], ('L2', 'unique', 1, 2, 1))
-        self.assertEqual(rows['concessions', '02'][3:], ('L5', 'unique', 2, 1, 1))
-        self.assertEqual(rows['ticketing', '04'][3:], (None, 'conflict', 1, 1, 0))
+PROFILES = read_rows('profiles.csv')
+GUESTS = read_rows('guests.csv')
+TRUTH = read_rows('truth.csv')
+FIFTH, PARAMOUNT, MOORE = PROFILES[:3]
+MEMBER, EMAIL, PHONE = FIFTH
+MATILDA = next(g for g in GUESTS if g[1] == 'Matilda-2015')
+KEY = MATILDA[:2]
 
-    def test_shared_contacts_never_suffice_even_with_one_common_owner(self):
-        profiles = PROFILES + [('L7', 'crew@example.test', '2025550102')]
-        row, = resolve(profiles, [('ticketing', '08', 'crew@example.test', '2025550102')])
-        self.assertEqual(row[3:], (None, 'shared', 3, 3, 1))
+
+class MatchTests(unittest.TestCase):
+    def test_public_decisions_and_order(self):
+        rows = resolve(PROFILES, GUESTS)
+        self.assertEqual(Counter(d.status for d in rows),
+                         dict(matched=7, ambiguous=5, unmatched=3))
+        self.assertEqual([(d.source, d.guest) for d in rows], sorted(g[:2] for g in GUESTS))
+        self.assertTrue(all((d.member is not None) == (d.status == 'matched') for d in rows))
+        self.assertEqual(resolve(PROFILES[::-1], GUESTS[::-1]), rows)
+        self.assertEqual(evaluate(rows, TRUTH[::-1], PROFILES),
+                         dict(tp=7, fp=0, fn=8, coverage=7/15, precision=1, recall=7/15))
+
+    def test_evidence(self):
+        rep = next(p for p in PROFILES if p[0] == 'Seattle Rep')
+        hunt = next(p for p in PROFILES if p[0] == 'Hunt Family Theatre')
+        cases = [
+            ('', '', 'unmatched', None, 'blank', 0, 0, 0),
+            (EMAIL, '', 'matched', MEMBER, 'unique', 1, 0, 0),
+            (EMAIL, rep[2], 'ambiguous', None, 'conflict', 1, 1, 0),
+            (MATILDA[2], PHONE, 'ambiguous', None, 'partial', 0, 1, 0),
+            (EMAIL, GUESTS[2][3], 'ambiguous', None, 'partial', 1, 0, 0),
+            (*PARAMOUNT[1:], 'ambiguous', None, 'shared', 3, 3, 3),
+            (*hunt[1:], 'matched', hunt[0], 'unique', 3, 1, 1),
+        ]
+        for email, phone, *expected in cases:
+            with self.subTest(reason=expected[2]):
+                row, = resolve(PROFILES, [(*KEY, email, phone)])
+                self.assertEqual(row[2:], tuple(expected))
+
+    def test_shared_phone_requires_independent_unique_evidence(self):
+        profiles = [FIFTH, (MOORE[0], MOORE[1], PHONE)]
+        guest = (*KEY, EMAIL, PHONE)
+        row, = resolve(profiles, [guest])
+        self.assertEqual(row[2:], ('matched', MEMBER, 'unique', 1, 2, 1))
+        # Sharing the email too leaves just one intersection, still insufficient.
+        profiles.append((PARAMOUNT[0], EMAIL, PARAMOUNT[2]))
+        row, = resolve(profiles, [guest])
+        self.assertEqual(row[2:], ('ambiguous', None, 'shared', 2, 2, 1))
 
     def test_no_guest_bridge(self):
-        extra = [('ticketing', '08', '', '2025550198')]
-        rows = resolve(PROFILES, GUESTS + extra)
-        self.assertEqual(rows[:-1], self.rows)
-        self.assertEqual(rows[-1].reason, 'unknown')
+        guest = (*GUESTS[0][:2], MATILDA[2], '')
+        rows = resolve(PROFILES, [guest, MATILDA])
+        self.assertEqual([(d.member, d.reason) for d in rows],
+                         [(None, 'partial'), (None, 'unknown')])
 
-    def test_bad_email_vetoes_phone_and_tags_are_distinct(self):
-        rows = resolve(PROFILES, [('ticketing', '01', 'quay@@example.test', '2025550101'),
-                                  ('ticketing', '02', 'quay+vip@example.test', '')])
-        self.assertEqual([d.reason for d in rows], ['invalid', 'unknown'])
-        self.assertIsNone(evaluate(rows, TRUTH[:2])['precision'])
+    def test_email(self):
+        tagged = EMAIL.replace('@', '.Box+Office@tickets.')
+        self.assertEqual(contacts(' ' + tagged.upper() + ' ', ''), (tagged.lower(), None, False))
+        for suffix in ('.Box', '+Office'):
+            row, = resolve(PROFILES, [(*KEY, EMAIL.replace('@', suffix + '@'), '')])
+            self.assertEqual(row[2:5], ('unmatched', None, 'unknown'))
 
-    def test_bad_phone_vetoes_email_and_aborts_profiles(self):
-        for phone in ('202)555(0101', '202---555-0101', '(2025550101', '2025550101-'):
-            with self.subTest(phone=phone):
-                guest = ('ticketing', '08', 'quay@example.test', phone)
-                row, = resolve(PROFILES, [guest])
+    def test_phones(self):
+        digits = PHONE.replace('.', '')
+        canonical = contacts('', digits)
+        self.assertIsNotNone(canonical[1])
+        self.assertFalse(canonical[2])
+        area, prefix, line = PHONE.split('.')
+        formatted = f'+1 ({area}) {prefix}-{line}'
+        for phone in (PHONE, MATILDA[3], '1' + digits, '+1' + digits, formatted):
+            self.assertEqual(contacts('', phone), canonical)
+        abroad = '+44' + digits
+        guest = (*KEY, '', abroad)
+        row, = resolve(PROFILES, [guest])
+        self.assertEqual(row.reason, 'unknown')
+        row, = resolve([(MEMBER, '', abroad)], [guest])
+        self.assertEqual(row.member, MEMBER)
+
+    def test_invalid_contact_vetoes_guest_and_aborts_profile(self):
+        emails = [EMAIL.replace('@', token) for token in ('@@', '..@', '@-', '@.')]
+        emails.append(EMAIL.replace('.org', ''))
+        digits = PHONE.replace('.', '')
+        phones = [PHONE.replace('.', ')', 1).replace('.', '('), '(' + digits,
+                  PHONE + '-', PHONE.replace('.', '---'), PHONE + ' x100', '44' + digits]
+        for email, phone in [(e, PHONE) for e in emails] + [(EMAIL, p) for p in phones]:
+            with self.subTest(email=email, phone=phone):
+                row, = resolve(PROFILES, [(*KEY, email, phone)])
                 self.assertEqual(row[2:5], ('unmatched', None, 'invalid'))
-                with self.assertRaises(ValueError):
-                    resolve([('L1', '', phone)], [])
+                with self.assertRaises(INVALID):
+                    resolve([(MEMBER, email, phone)], GUESTS)
 
-    def test_order_independence(self):
-        self.assertEqual(resolve(PROFILES[::-1], GUESTS[::-1]), self.rows)
-        self.assertEqual(evaluate(self.rows, TRUTH[::-1]), evaluate(self.rows, TRUTH))
+    def test_exact_string_ids(self):
+        source, guest = KEY
+        year = guest.split('-')[-1]
+        profiles = [(year, EMAIL, ''), ('0' + year, PARAMOUNT[1], ''),
+                    (MEMBER, '', PHONE), (MEMBER.lower(), '', PARAMOUNT[2])]
+        keys = [(source, year), (source, '0' + year), (source, guest),
+                (source, guest.lower()), (source.upper(), year)]
+        pairs = list(zip(keys, profiles + [profiles[0]], strict=True))
+        guests = [(*key, email, phone) for key, (_, email, phone) in pairs]
+        truth = [(*key, member) for key, (member, _, _) in pairs]
+        rows = resolve(profiles, guests)
+        self.assertEqual([(d.source, d.guest, d.member) for d in rows], sorted(truth))
+        self.assertEqual(evaluate(rows, truth, profiles)['tp'], len(keys))
 
-    def test_bad_keys_abort_batch(self):
-        for key in [('ticketing', ' 01 '), (' ', '01'), ('ticketing', '')]:
-            with self.assertRaises(sqlite3.IntegrityError):
-                resolve(PROFILES, GUESTS + [(*key, '', '')])
-        with self.assertRaises(sqlite3.IntegrityError):
-            resolve(PROFILES * 2, GUESTS)
+    def test_bad_keys(self):
+        for batch in ((PROFILES * 2, GUESTS), (PROFILES, GUESTS * 2)):
+            with self.assertRaises(INVALID):
+                resolve(*batch)
+        for bad in ('', ' ', MEMBER + ' ', ' ' + MEMBER, MEMBER + '\t' + MEMBER):
+            with self.subTest(key=bad):
+                with self.assertRaises(INVALID):
+                    resolve([(bad, EMAIL, PHONE)], GUESTS)
+                for key in ((bad, KEY[1]), (KEY[0], bad)):
+                    with self.assertRaises(INVALID):
+                        resolve(PROFILES, [(*key, EMAIL, PHONE)])
 
-    def test_scores_and_wrong_member(self):
-        self.assertEqual(evaluate(self.rows, TRUTH, PROFILES),
-                         dict(tp=7, fp=0, fn=4, coverage=.5, precision=1, recall=7/11))
-        wrong = [self.rows[0]._replace(member='L2'), *self.rows[1:]]
-        self.assertEqual(evaluate(wrong, TRUTH),
-                         dict(tp=6, fp=1, fn=5, coverage=.5, precision=6/7, recall=6/11))
 
-    def test_truth_checks_the_full_roster(self):
-        row = next(d for d in self.rows if d.reason == 'blank')
-        for member in ('L99', 'l1'):
-            with self.assertRaises(ValueError):
-                evaluate([row], [(row.source, row.guest, member)], PROFILES)
-        scores = evaluate([row], [(row.source, row.guest, ' L6 ')], PROFILES)
-        self.assertEqual(scores, dict(tp=0, fp=0, fn=1, coverage=0, precision=None, recall=0))
-
-    def test_undefined_rates(self):
+class ScoreTests(unittest.TestCase):
+    def test_wrong_link_and_undefined_rates(self):
+        rows = resolve(PROFILES, [(*KEY, EMAIL, PHONE)])
+        self.assertEqual(evaluate(rows, [(*KEY, MOORE[0])], PROFILES),
+                         dict(tp=0, fp=1, fn=1, coverage=1, precision=0, recall=0))
+        self.assertEqual(evaluate(rows, [(*KEY, '')]),
+                         dict(tp=0, fp=1, fn=0, coverage=1, precision=0, recall=None))
+        self.assertEqual(evaluate(resolve(PROFILES, [MATILDA]), [(*KEY, MEMBER)]),
+                         dict(tp=0, fp=0, fn=1, coverage=0, precision=None, recall=0))
         self.assertEqual(evaluate([], [], []),
                          dict(tp=0, fp=0, fn=0, coverage=None, precision=None, recall=None))
-        row = self.rows[0]
-        scores = evaluate([row], [(row.source, row.guest, ' ')], PROFILES)
-        self.assertEqual(scores, dict(tp=0, fp=1, fn=0, coverage=1, precision=0, recall=None))
 
-    def test_truth_requires_exact_keys(self):
-        for truth in [TRUTH[1:], TRUTH * 2, TRUTH + [('ticketing', '08', '')]]:
-            with self.assertRaises(ValueError):
-                evaluate(self.rows, truth)
+    def test_truth_keys_and_members(self):
+        rows = resolve(PROFILES, [MATILDA])
+        label = (*KEY, MEMBER)
+        for truth in ([], [label, label], [label, TRUTH[0]], [(KEY[0].upper(), *label[1:])],
+                      [(KEY[0], KEY[1] + ' ', MEMBER)], [(*KEY, MEMBER.lower())],
+                      [(*KEY, ' ' + MEMBER)]):
+            with self.subTest(truth=truth), self.assertRaises(INVALID):
+                evaluate(rows, truth, PROFILES)
+        with self.assertRaises(INVALID):
+            evaluate(rows * 2, [label])
+
+
+def csv_bytes(header, rows):
+    stream = io.StringIO(newline='')
+    writer = csv.writer(stream, lineterminator='\n')
+    writer.writerow(header.split(','))
+    writer.writerows(rows)
+    return stream.getvalue().encode('utf-8')
+
+
+class CommandTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.output = self.root / 'decisions.csv'
+        self.review = self.root / 'review.csv'
+        self.script = ROOT / 'arena.py'
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, '-B', str(self.script), *map(str, args)],
+                              cwd=self.root, capture_output=True, timeout=30)
+
+    def success(self, *args):
+        result = self.run_cli(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stderr)
+        self.assertIsInstance(summary, dict)
+        for contact in (EMAIL, PHONE, PHONE.replace('.', ''), MATILDA[2]):
+            self.assertNotIn(contact.encode(), result.stdout + result.stderr)
+        return result.stdout, summary
+
+    def test_public_reports(self):
+        expected = (REPORTS / 'decisions.csv').read_bytes()
+        self.assertEqual(self.success()[0], expected)
+        self.assertEqual(self.success('--review', self.review)[0], expected)
+        self.assertEqual(self.review.read_bytes(), (REPORTS / 'review.csv').read_bytes())
+
+    def private_inputs(self, *, labeled=False):
+        # Limiting the roster to two venues makes the Paramount phone unique.
+        self.profiles = self.root / 'profiles.csv'
+        self.guests = self.root / 'guests.csv'
+        self.truth = self.root / 'truth.csv'
+        self.profiles.write_bytes(b'\xef\xbb\xbf' + csv_bytes('member,email,phone', PROFILES[:2]))
+        self.guests.write_bytes(csv_bytes('source,guest,email,phone', GUESTS[:2] + GUESTS[-2:]))
+        args = ('--profiles', self.profiles, '--guests', self.guests)
+        if labeled:
+            self.truth.write_bytes(csv_bytes('source,guest,member', TRUTH[:2] + TRUTH[-2:]))
+            args += ('--truth', self.truth)
+        return args
+
+    def test_private_without_labels_and_with_changed_truth(self):
+        args = self.private_inputs()
+        rows = resolve(PROFILES[:2], GUESTS[:2] + GUESTS[-2:])
+        expected = csv_bytes(HEADER, rows)
+        review = csv_bytes(HEADER, [d for d in rows if d.status != 'matched'])
+        stdout, summary = self.success(*args, '--review', self.review)
+        self.assertEqual(stdout, expected)
+        self.assertEqual(self.review.read_bytes(), review)
+        self.assertNotIn('precision', summary)
+        self.assertNotIn('recall', summary)
+
+        changed = [(*TRUTH[0][:2], PARAMOUNT[0]), TRUTH[1], *TRUTH[-2:]]
+        self.truth.write_bytes(csv_bytes('source,guest,member', changed))
+        self.output.write_bytes(review)
+        stdout, _ = self.success(*args, '--truth', self.truth, '--output', self.output,
+                                 '--review', self.review)
+        self.assertEqual(stdout, b'')
+        self.assertEqual(self.output.read_bytes(), expected)
+        self.assertEqual(self.review.read_bytes(), review)
+
+    def reject(self, *args):
+        def snapshot():
+            return {p: p.read_bytes() for p in self.root.iterdir() if p.is_file()}
+
+        before = snapshot()
+        result = self.run_cli(*args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b'')
+        self.assertTrue(result.stderr)
+        for value in (MEMBER, EMAIL, EMAIL.replace('@', '@@'), PHONE, MATILDA[1], MATILDA[2]):
+            self.assertNotIn(value.lower().encode(), result.stderr.lower())
+        self.assertEqual(snapshot(), before)
+
+    def test_incomplete_private_run(self):
+        self.private_inputs(labeled=True)
+        self.reject('--profiles', self.profiles)
+        self.reject('--guests', self.guests)
+        self.reject('--truth', self.truth)
+
+    def test_collisions(self):
+        args = self.private_inputs(labeled=True)
+        self.reject(*args, '--output', self.profiles)
+        self.reject(*args, '--review', self.guests)
+        self.reject(*args, '--output', self.truth)
+        self.reject(*args, '--output', self.output, '--review', self.output)
+        self.output.write_bytes((REPORTS / 'decisions.csv').read_bytes())
+        self.reject(*args, '--output', self.output, '--review', self.root)
+
+    def test_private_outputs_protect_public_csvs(self):
+        args = self.private_inputs()
+        for name in ('arena.py', 'resolve.sql'):
+            (self.root / name).write_bytes((ROOT / name).read_bytes())
+        self.script = self.root / 'arena.py'
+        for folder, names in [('reports', ('decisions.csv', 'review.csv')),
+                              ('data/venues', ('profiles.csv', 'guests.csv', 'truth.csv')),
+                              ('templates', ('profiles.csv', 'guests.csv', 'truth.csv'))]:
+            directory = self.root / folder
+            directory.mkdir(parents=True)
+            self.success(*args, '--output', directory / 'private.csv')
+            for name in names:
+                for flag in ('--output', '--review'):
+                    with self.subTest(folder=folder, name=name, flag=flag):
+                        path = directory / name
+                        self.reject(*args, flag, path)
+                        self.assertFalse(path.exists())
+
+    def test_input_alias(self):
+        args = self.private_inputs()
+        try:
+            os.link(self.profiles, self.output)
+        except OSError as exc:
+            self.skipTest(str(exc))
+        self.reject(*args, '--output', self.output)
+
+    def test_invalid_input_preserves_both_reports(self):
+        args = (*self.private_inputs(labeled=True), '--output', self.output, '--review', self.review)
+        self.output.write_bytes((REPORTS / 'decisions.csv').read_bytes())
+        self.review.write_bytes((REPORTS / 'review.csv').read_bytes())
+        profiles = self.profiles.read_bytes()
+        guests = self.guests.read_bytes()
+        truth = self.truth.read_bytes()
+        for path, bad in (
+            (self.profiles, b''),
+            (self.guests, guests.splitlines()[0] + b'\n'),
+            (self.profiles, profiles.replace(b'member', b'Member')),
+            (self.guests, guests.replace(MATILDA[2].encode(), MATILDA[2].encode() + b',')),
+            (self.guests, guests.replace(b',,' + PHONE.encode(), b',' + PHONE.encode())),
+            (self.guests, guests.replace(b'teentix,', b'teentix ,')),
+            (self.profiles, profiles.replace(b'@', b'@@')),
+            (self.truth, truth.replace(MEMBER.encode(), MEMBER.lower().encode())),
+            (self.truth, truth.replace(MATILDA[1].encode(), MATILDA[1].lower().encode())),
+        ):
+            with self.subTest(file=path.name, size=len(bad)):
+                original = path.read_bytes()
+                path.write_bytes(bad)
+                try:
+                    self.reject(*args)
+                finally:
+                    path.write_bytes(original)
+
+
+if __name__ == '__main__':
+    unittest.main()

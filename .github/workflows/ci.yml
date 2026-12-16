@@ -21,7 +21,9 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.11'
-      - name: Run the example
-        run: python -B arena.py
+      - name: Rebuild the public venue reports
+        run: python -B arena.py --output reports/decisions.csv --review reports/review.csv
+      - name: Check that the published reports are current
+        run: git diff --exit-code -- reports
       - name: Verify decisions and scores
         run: python -B -m unittest -v

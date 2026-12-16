@@ -1,0 +1,16 @@
+source,guest,status,member,reason,emails,phones,pairs
+encore,Gentlemans-Guide-2016,matched,The 5th Avenue Theatre,unique,1,1,1
+encore,Matilda-2015,ambiguous,,partial,0,1,0
+teentix,5th-avenue-theatre,matched,The 5th Avenue Theatre,unique,0,1,0
+teentix,act-theater,matched,Union Arts Center,unique,0,1,0
+teentix,everett-performing-arts-center,ambiguous,,shared,0,2,0
+teentix,first-stage-theatre,unmatched,,invalid,0,0,0
+teentix,francis-j-gaudette-theatre,ambiguous,,shared,0,2,0
+teentix,mccaw-hall,unmatched,,unknown,0,0,0
+teentix,neptune-theatre,ambiguous,,shared,0,3,0
+teentix,paramount-theatre,ambiguous,,shared,0,3,0
+teentix,seattle-childrens-theatre,matched,Seattle Children's Theatre,unique,0,1,0
+teentix,seattle-public-theater,matched,Seattle Public Theater,unique,0,1,0
+teentix,seattle-rep,matched,Seattle Rep,unique,0,1,0
+teentix,taproot-theatre-company,matched,Taproot Theatre,unique,0,1,0
+teentix,the-moore-theatre,unmatched,,unknown,0,0,0

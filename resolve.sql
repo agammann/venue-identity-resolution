@@ -1,8 +1,10 @@
+PRAGMA temp_store = MEMORY;
+
 CREATE TABLE profile (
     member TEXT PRIMARY KEY NOT NULL CHECK (member <> ''),
     email TEXT, phone TEXT
 );
-CREATE INDEX by_email ON profile(email);
+CREATE INDEX by_email_phone ON profile(email, phone);
 CREATE INDEX by_phone ON profile(phone);
 
 CREATE TABLE guest (
@@ -12,17 +14,25 @@ CREATE TABLE guest (
     PRIMARY KEY (source, guest)
 );
 
+-- Each join contributes at most one row, even for widely shared contacts.
 CREATE VIEW decisions AS
-WITH evidence AS (
-    SELECT g.*,
-           count(*) FILTER (WHERE g.email = p.email) AS emails,
-           count(*) FILTER (WHERE g.phone = p.phone) AS phones,
-           count(*) FILTER (WHERE g.email = p.email AND g.phone = p.phone) AS pairs,
-           max(p.member) FILTER (WHERE g.email = p.email) AS email_owner,
-           max(p.member) FILTER (WHERE g.phone = p.phone) AS phone_owner
-    FROM guest g LEFT JOIN profile p
-      ON g.email = p.email OR g.phone = p.phone
-    GROUP BY g.source, g.guest
+WITH by_mail AS (
+    SELECT email, count(*) AS n, min(member) AS owner
+    FROM profile WHERE email IS NOT NULL GROUP BY email
+), by_number AS (
+    SELECT phone, count(*) AS n, min(member) AS owner
+    FROM profile WHERE phone IS NOT NULL GROUP BY phone
+), by_pair AS (
+    SELECT email, phone, count(*) AS n
+    FROM profile WHERE email IS NOT NULL AND phone IS NOT NULL
+    GROUP BY email, phone
+), evidence AS (
+    SELECT g.*, coalesce(e.n, 0) AS emails, coalesce(p.n, 0) AS phones,
+           coalesce(b.n, 0) AS pairs, e.owner AS email_owner, p.owner AS phone_owner
+    FROM guest g
+    LEFT JOIN by_mail e ON e.email = g.email
+    LEFT JOIN by_number p ON p.phone = g.phone
+    LEFT JOIN by_pair b ON b.email = g.email AND b.phone = g.phone
 ), rules AS (
     SELECT *, CASE
         WHEN invalid THEN 'invalid'
