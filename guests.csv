@@ -1,0 +1,15 @@
+source,guest,email,phone
+ticketing,01, QUAY@Example.test ,
+ticketing,02,sail@example.test,+1 (202) 555-0102
+ticketing,03,,2025550102
+ticketing,04,quay@example.test,2025550104
+ticketing,05," "," "
+ticketing,06,pier@example.test,2025550199
+ticketing,07,reef@example.test,ext 0102
+concessions,01,,202.555.0101
+concessions,02,crew@example.test,2025550105
+concessions,03,crew@example.test,
+concessions,04,reef@example.test,2025550198
+concessions,05,quay@example.test,1-202-555-0101
+concessions,06,sail@example.test,
+concessions,07,,2025550104
