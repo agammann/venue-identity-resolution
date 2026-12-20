@@ -26,6 +26,8 @@ Supply both input paths together. The private run never adds public records or l
 
 Use IDs that do not contain names, emails or phone numbers. The results contain IDs and counts and omit contact columns. **Treat the mapping as private** even when the IDs look anonymous. Keep customer files outside the repository, including generated reports. Private runs reject the bundled input, template and public report filenames as output destinations. Keep the tracked `data/venues` and `reports` folders for public listings only.
 
+Add `--strict` when a single email or phone may be outdated or reassigned. By default, one unique contact is enough if the other is blank. Strict mode requires the email and phone to agree on the same member, with at least one contact unique. Use `--review` to save the records that need checking.
+
 ## Read a decision
 
 The output keeps `source` and `guest` so you can join the file back to the source system. Only a matched row gets a `member`. The review file contains all ambiguous and unmatched rows.
@@ -33,6 +35,7 @@ The output keeps `source` and `guest` so you can join the file back to the sourc
 | Status | Reason | Meaning |
 | --- | --- | --- |
 | Matched | `unique` | At least one contact has a single owner. Any other supplied contact agrees. |
+| Ambiguous | `single_contact` | In strict mode, one contact has a unique owner and the other is blank. |
 | Ambiguous | `shared` | The recognized contacts are shared. Even one common owner of two shared contacts is insufficient. |
 | Ambiguous | `conflict` | Both contacts are known, but their owners do not overlap. |
 | Ambiguous | `partial` | One contact is known and the other is unrecognized. |

@@ -63,6 +63,19 @@ class MatchTests(unittest.TestCase):
                 row, = resolve(PROFILES, [(*KEY, email, phone)])
                 self.assertEqual(row[2:], tuple(expected))
 
+    def test_strict_preserves_two_contact_decisions_and_vetoes(self):
+        profiles = [FIFTH, (MOORE[0], MOORE[1], PHONE), PARAMOUNT]
+        for email, phone, reason in [(EMAIL, PHONE, 'unique'),
+                                     (EMAIL, PARAMOUNT[2], 'conflict'),
+                                     (MATILDA[2], PHONE, 'partial'),
+                                     (EMAIL, 'bad', 'invalid'),
+                                     ('', PHONE, 'shared')]:
+            with self.subTest(reason=reason):
+                guests = [(*KEY, email, phone)]
+                row, = resolve(profiles, guests, strict=True)
+                self.assertEqual(row.reason, reason)
+                self.assertEqual([row], resolve(profiles, guests))
+
     def test_shared_phone_requires_independent_unique_evidence(self):
         profiles = [FIFTH, (MOORE[0], MOORE[1], PHONE)]
         guest = (*KEY, EMAIL, PHONE)
@@ -214,6 +227,20 @@ class CommandTests(unittest.TestCase):
             self.truth.write_bytes(csv_bytes('source,guest,member', TRUTH[:2] + TRUTH[-2:]))
             args += ('--truth', self.truth)
         return args
+
+    def test_strict_reviews_single_contacts(self):
+        args = self.private_inputs()
+        self.guests.write_bytes(csv_bytes('source,guest,email,phone', [
+            ('crm', 'a', EMAIL, ''), ('crm', 'b', '', PHONE), ('crm', 'c', EMAIL, PHONE)]))
+        self.assertEqual(self.success(*args)[1]['matched'], 3)
+        stdout, summary = self.success(*args, '--strict', '--review', self.review)
+        review = [('crm', 'a', 'ambiguous', '', 'single_contact', 1, 0, 0),
+                  ('crm', 'b', 'ambiguous', '', 'single_contact', 0, 1, 0)]
+        self.assertEqual(self.review.read_bytes(), csv_bytes(HEADER, review))
+        self.assertEqual(stdout, csv_bytes(HEADER, review + [
+            ('crm', 'c', 'matched', MEMBER, 'unique', 1, 1, 1)]))
+        self.assertEqual(summary['ambiguous'], 2)
+        self.assertEqual(summary['coverage'], 1/3)
 
     def test_private_without_labels_and_with_changed_truth(self):
         args = self.private_inputs()

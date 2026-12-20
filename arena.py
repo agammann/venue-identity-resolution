@@ -98,7 +98,7 @@ def guest_rows(guests):
                *contacts(email, phone))
 
 
-def resolve(profiles, guests):
+def resolve(profiles, guests, *, strict=False):
     with closing(sqlite3.connect(':memory:')) as db:
         db.executescript((ROOT / 'resolve.sql').read_text(encoding='utf-8'))
         db.executemany('INSERT INTO profile VALUES (?, ?, ?)', profile_rows(profiles))
@@ -106,8 +106,13 @@ def resolve(profiles, guests):
             db.executemany('INSERT INTO guest VALUES (?, ?, ?, ?, ?)', guest_rows(guests))
         except sqlite3.IntegrityError:
             raise DataError('guests: duplicate (source, guest) key') from None
-        return [Decision(*row) for row in db.execute(
-            'SELECT * FROM decisions ORDER BY source, guest')]
+        rows = []
+        for row in db.execute('SELECT * FROM decisions ORDER BY source, guest'):
+            decision = Decision(*row)
+            if strict and decision.status == 'matched' and not decision.pairs:
+                decision = decision._replace(status='ambiguous', member=None, reason='single_contact')
+            rows.append(decision)
+        return rows
 
 
 def index(rows, name):
@@ -224,7 +229,7 @@ def run(args):
         raise DataError('private runs require both --profiles and --guests')
 
     roster = list(read(profiles, PROFILES, 'profiles'))
-    rows = resolve(roster, read(guests, GUESTS, 'guests'))
+    rows = resolve(roster, read(guests, GUESTS, 'guests'), strict=args.strict)
     counts = Counter(d.status for d in rows)
     report = dict(profiles=len(roster), guests=len(rows), matched=counts['matched'],
                   ambiguous=counts['ambiguous'], unmatched=counts['unmatched'],
@@ -249,6 +254,8 @@ def main():
     parser.add_argument('--guests', type=Path, metavar='PATH', help=GUESTS)
     parser.add_argument('--truth', type=Path, metavar='PATH',
                         help=f'optional labels ({TRUTH}), empty member means no link')
+    parser.add_argument('--strict', action='store_true',
+                        help='require both email and phone to agree before assigning a member')
     parser.add_argument('--output', type=Path, metavar='PATH',
                         help='replace this file with all decisions (default: stdout)')
     parser.add_argument('--review', type=Path, metavar='PATH',
