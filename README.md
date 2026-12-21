@@ -4,7 +4,9 @@
 
 Match ticketing, concessions or CRM records to a loyalty roster using email and phone. Get a CSV of decisions and a separate list of records that need review. [Python](arena.py) and [SQLite](resolve.sql) run locally, with no external services or additional packages.
 
-**[Use your own files](#match-your-own-records)** · [See the public decisions](reports/decisions.csv) · [Open the review queue](reports/review.csv)
+Of 15 public listings, **7 matched and 8 went to review**. The 2016 *Gentleman’s Guide* program matched The 5th Avenue Theatre by email and phone. The 2015 *Matilda* program had the same phone but a different email. Compare the [decisions](reports/decisions.csv) with the [review queue](reports/review.csv).
+
+**[Use your own files](#match-your-own-records)**
 
 ## Match your own records
 
