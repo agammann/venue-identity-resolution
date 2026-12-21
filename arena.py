@@ -60,10 +60,9 @@ def contacts(email, phone):
     if email and email.isascii() and len(email) <= 254:
         match = EMAIL.fullmatch(email.lower())
         if match and len(match[1]) <= 64:
-            mail = email.lower()
+            mail = match[0]
     if phone and NANP.fullmatch(phone):
-        digits = re.sub(r'[^0-9]', '', phone)
-        number = digits[1:] if digits.startswith('1') else digits
+        number = re.sub(r'[^0-9]', '', phone).removeprefix('1')
     elif phone and INTERNATIONAL.fullmatch(phone):
         number = phone
     invalid = (email != '' and mail is None) or (phone != '' and number is None)
