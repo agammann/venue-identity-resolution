@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Venue identity resolution · Listing review</title>
+<style>
+* {box-sizing:border-box}
+:root {--wine:#56203d; --ink:#321b29; --rose:#a33450; --line:#d7c5bc; --paper:#fffdf7}
+body {margin:0; color:var(--ink); background:#f6f1ea; font:16px/1.5 system-ui,sans-serif}
+header,main,footer {width:min(1024px,92%); margin:auto}
+header,.row,footer {display:flex; align-items:center; justify-content:space-between; gap:12px}
+header {border-bottom:1px solid var(--line); padding:18px 0}
+header b {display:flex; align-items:center; gap:10px; letter-spacing:-.03em; font-size:18px}
+a {color:var(--wine); font-weight:650; text-underline-offset:4px}
+h1,h2,p {margin:0}
+h1,h2 {font-family:Georgia,serif; font-weight:400; letter-spacing:-.04em; line-height:1.1}
+h1 {font-size:clamp(38px,5vw,58px)}
+h2 {font-size:32px}
+.heading {margin:32px 0 23px}
+.cap {font-weight:700; letter-spacing:.1em; font-size:14px; color:var(--rose); text-transform:uppercase}
+button,select {font:inherit; background:var(--paper); color:var(--ink); border:1px solid #a78e97; border-radius:6px; min-height:46px; padding:9px 14px; cursor:pointer}
+button {font-size:15px; font-weight:650}
+button:hover,select:hover {background:#f9e2e3; border-color:var(--rose)}
+:focus-visible {outline:3px solid #1560c0; outline-offset:3px}
+.ticket {display:grid; grid-template-columns:1.1fr 1fr; border-radius:14px; background:var(--paper); box-shadow:0 8px 30px #54242312}
+.controls,.result {padding:32px 35px; min-width:0}
+label {display:block; font-size:15px; font-weight:650; cursor:pointer}
+select {display:block; width:100%; font-size:16px; margin:5px 0; font-weight:500; text-overflow:ellipsis}
+#listing {font-family:Georgia,serif; font-size:23px; background:#fbf4e8}
+#reference {color:#71475b; margin:10px 0 19px}
+.contacts {display:grid; grid-template-columns:1fr 1fr; gap:14px; padding:18px 0; border-block:1px solid var(--line)}
+.contacts label {min-width:0}
+.strict {display:flex; align-items:center; gap:10px; margin:12px 0 3px; min-height:38px}
+input {margin:0; width:20px; height:20px; accent-color:var(--rose)}
+small {font-size:14px; color:#614654; display:block}
+.result {background:var(--wine); color:white; border-radius:0 14px 14px 0; position:relative; display:flex; flex-direction:column; justify-content:center; --highlight:#ffce91}
+.result[data-match=true] {--highlight:#96ecc8}
+.result::before,.result::after {position:absolute; content:""; background:#f6f1ea; border-radius:50%; width:28px; height:28px; left:-14px; top:-14px}
+.result::after {top:auto; bottom:-14px}
+.result .cap {color:var(--highlight)}
+.result h2 {font-size:clamp(35px,4vw,48px); margin:6px 0}
+#explain {margin:12px 0 20px; color:#fff7ef}
+#reason {font:15px ui-monospace,monospace; color:var(--highlight)}
+.counts {display:flex; justify-content:space-between; padding-top:16px; border-top:1px dashed #cb97aa; text-align:center; font-size:14px; gap:8px}
+.counts b {display:block; font:32px Georgia,serif}
+#owners {margin-top:13px; font-size:15px; color:#ffeed9}
+.context {margin:19px 0 34px}
+.queue {border-top:1px solid var(--line); padding-top:24px}
+#summary {margin:8px 0 16px; color:#684052}
+#strip {display:flex; gap:5px; margin-bottom:15px}
+#strip span {height:10px; flex:1; background:#ac6576; border-radius:2px}
+#strip .matched {background:#167061}
+#strip .unmatched {background:repeating-linear-gradient(120deg,#785667 0 2px,transparent 2px 4px)}
+#list {list-style:none; padding:0; margin:0 0 18px; display:grid; grid-template-columns:1fr 1fr; column-gap:25px}
+#list button {display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left; padding:10px 5px; width:100%; border:none; border-bottom:1px solid var(--line); border-radius:0; background:transparent; font-size:16px}
+#list button:hover,#list [aria-current=true] {background:#f1dfe1}
+#list span {font:14px ui-monospace,monospace; color:#813046}
+#list .matched span {color:#116154}
+footer {padding:23px 0 42px; font-size:14px; justify-content:start; gap:20px; flex-wrap:wrap}
+@media(max-width:940px) {
+  .controls,.result {padding:23px}
+  .contacts {grid-template-columns:1fr; gap:6px; padding:12px 0}
+  .contacts label {display:grid; grid-template-columns:66px 1fr; align-items:center}
+}
+@media(max-width:760px) {
+  header {padding:14px 0; font-size:14px}
+  header b {font-size:16px; gap:7px}
+  .heading {margin:20px 0 16px}
+  .ticket,#list {grid-template-columns:1fr}
+  .controls,.result {padding:20px}
+  #listing {font-size:20px}
+  .result {border-radius:0 0 14px 14px}
+  .result::after {top:-14px; left:auto; right:0; width:14px; border-radius:14px 0 0 14px}
+  .result::before {left:0; width:14px; border-radius:0 14px 14px 0}
+  .result svg {width:55px; height:48px}
+  #reference {margin:6px 0 10px; font-size:15px}
+  .contacts {gap:0; padding:6px 0}
+  .strict {margin:5px 0 0}
+  .counts {padding-top:10px}
+  #explain {margin:8px 0 13px}
+  .context {margin:14px 0 23px}
+  .cap {letter-spacing:.055em}
+  .queue h2 {font-size:27px}
+  .queue .row button {padding-inline:10px; flex-shrink:0}
+}
+@media(max-width:400px) {
+  h1 {font-size:34px}
+  header b {font-size:15px}
+  header svg {width:24px}
+  .controls,.result {padding:17px 15px}
+  .counts b {font-size:27px}
+}
+</style>
+<header><b>
+<svg width="35" height="30" viewBox="0 0 35 30" fill="none" stroke="#972e4a" stroke-width="2.5" aria-hidden="true">
+<circle cx="12" cy="15" r="10"/><circle cx="23" cy="15" r="10"/><path d="M17.5 7Q9 15 17.5 23Q26 15 17.5 7" fill="#972e4a"/>
+</svg>Venue identity resolution</b><a href="https://github.com/agammann/venue-identity-resolution">GitHub</a></header>
+<main>
+<div class="heading row">
+  <div><div class="cap">Washington · 13 venues</div><h1>Match a listing</h1></div>
+  <button id="reset">Reset</button>
+</div>
+<div class="ticket">
+  <section class="controls">
+    <label>Public listing<select id="listing"></select></label>
+    <p id="reference"></p>
+    <div class="contacts">
+      <label>Email<select id="email"></select></label>
+      <label>Phone<select id="phone"></select></label>
+    </div>
+    <label class="strict"><input id="strict" type="checkbox">Strict mode for all listings</label>
+    <small>Strict mode requires both contacts to agree. By default, one unique contact suffices if the other is blank.</small>
+  </section>
+  <section class="result" id="result" aria-live="polite" aria-atomic="true">
+    <div class="row">
+      <div><div id="mode" class="cap"></div><h2 id="verdict"></h2></div>
+      <svg width="80" height="72" viewBox="0 0 84 74" aria-hidden="true" fill="none" stroke="#ffe1bd" stroke-width="1.6">
+        <path d="M7 69V19L42 5l35 14v50M3 69h78M3 72h78M12 34V21l30-12 30 12v13M12 41v24h60V41M5 34h74l-5 7H10zM17 41v24m50 0V41"/>
+        <path d="M23 65V54a5 5 0 0 1 10 0v11m4 0V54a5 5 0 0 1 10 0v11m4 0V54a5 5 0 0 1 10 0v11M12 37.5h60" stroke-dasharray="2 2"/>
+        <path d="m42 14 2.4 6 6.6.5-5 4 1.5 6L42 27l-5.5 3.5 1.5-6-5-4 6.6-.5z" fill="#ffe1bd"/>
+      </svg>
+    </div>
+    <div id="reason"></div>
+    <p id="explain"></p>
+    <div class="counts">
+      <div><b id="emails"></b>Email owners</div>
+      <div><b id="phones"></b>Phone owners</div>
+      <div><b id="pairs"></b>Own both</div>
+    </div>
+    <p id="owners"></p>
+  </section>
+</div>
+<p class="context">Try changing a contact to “Agrees” or “Blank”. This local simulation counts venues that share each contact without displaying addresses or numbers. Edits stay with each listing until reset. Only roster contacts count as evidence.</p>
+<section class="queue">
+  <div class="row"><h2 id="queueTitle">Review queue</h2><button id="filter">Show all 15</button></div>
+  <p id="summary" aria-live="polite"></p>
+  <div id="strip" aria-hidden="true"></div>
+  <ul id="list" aria-labelledby="queueTitle"></ul>
+  <small>The published run matched 7 listings and sent 8 to review. All 15 have known counterparts. These examples cannot predict accuracy on customer records.</small>
+</section>
+</main>
+<footer>
+  <a href="https://github.com/agammann/venue-identity-resolution/blob/ca968ded079e403c9b4689f0fe3089e08c262d45/reports/decisions.csv">Decisions CSV</a>
+  <a href="https://github.com/agammann/venue-identity-resolution/blob/ca968ded079e403c9b4689f0fe3089e08c262d45/reports/review.csv">Review CSV</a>
+  <a href="https://github.com/agammann/venue-identity-resolution/blob/ca968ded079e403c9b4689f0fe3089e08c262d45/resolve.sql">Matching SQL</a>
+</footer>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const put = (id, text) => get(id).textContent = text;
+const listing = get('listing');
+const strict = get('strict');
+
+// Each venue has an email group and a phone group. Shared IDs denote shared contacts.
+const roster = [
+  ['The 5th Avenue Theatre',1,1],
+  ['The Paramount Theatre',2,2],
+  ['The Moore Theatre',2,2],
+  ['The Neptune Theatre',2,2],
+  ['Seattle Rep',3,3],
+  ["Seattle Children's Theatre",4,4],
+  ['Union Arts Center',5,5],
+  ['Taproot Theatre',6,6],
+  ['Seattle Public Theater',7,7],
+  ['Francis J. Gaudette Theatre',8,8],
+  ['Everett Performing Arts Center',8,8],
+  ['Hunt Family Theatre',8,9],
+  ['McCaw Hall',null,10]
+];
+// Listing, reference venue for the controls, original evidence after normalization.
+const cases = [
+  ['Matilda · 2015',0,'unknown','yes'],
+  ['Gentleman’s Guide · 2016',0,'yes','yes'],
+  ['5th Avenue Theatre',0,'blank','yes'],
+  ['ACT Theater',6,'blank','yes'],
+  ['Everett Performing Arts Center',10,'blank','yes'],
+  ['First Stage Theatre',11,'blank','invalid'],
+  ['Francis J. Gaudette Theatre',9,'blank','yes'],
+  ['McCaw Hall',12,'blank','unknown'],
+  ['Neptune Theatre',3,'blank','yes'],
+  ['Paramount Theatre',1,'blank','yes'],
+  ["Seattle Children’s Theatre",5,'blank','yes'],
+  ['Seattle Public Theater',8,'blank','yes'],
+  ['Seattle Rep',4,'blank','yes'],
+  ['Taproot Theatre Company',7,'blank','yes'],
+  ['The Moore Theatre',2,'blank','unknown']
+];
+cases.forEach(([label]) => listing.add(new Option(label)));
+let inputs, all;
+function owners(venue, field, choice) {
+  // "Other venue" uses a distinct singleton group, even for Seattle Rep.
+  const other = venue === 4 ? 0 : 4;
+  if (choice !== 'yes' && choice !== 'other') return [];
+  const group = roster[choice === 'yes' ? venue : other][field];
+  return roster.filter(row => group !== null && row[field] === group);
+}
+// Preserve the CASE order in resolve.sql, then apply arena.py's strict veto.
+function resolve([email,phone], i) {
+  const venue = cases[i][1];
+  const e = owners(venue,1,email);
+  const p = owners(venue,2,phone);
+  const pairs = e.filter(row => p.includes(row)).length;
+  let reason;
+  if ([email,phone].includes('invalid')) reason = 'invalid';
+  else if (email === 'blank' && phone === 'blank') reason = 'blank';
+  else if (!e.length && !p.length) reason = 'unknown';
+  else if (e.length && p.length && !pairs) reason = 'conflict';
+  else if (email !== 'blank' && phone !== 'blank' && !pairs) reason = 'partial';
+  else if (e.length === 1 || p.length === 1) reason = 'unique';
+  else reason = 'shared';
+  if (strict.checked && reason === 'unique' && !pairs) reason = 'single_contact';
+  const status = reason === 'unique' ? 'matched' :
+    ['blank','invalid','unknown'].includes(reason) ? 'unmatched' : 'ambiguous';
+  return {reason,status,e,p,pairs};
+}
+function display() {
+  const i = listing.selectedIndex;
+  const venue = cases[i][1];
+  put('reference', (i < 2 ? 'Encore' : 'TeenTix') + ' · ' + roster[venue][0]);
+  ['email','phone'].forEach((id,k) => {
+    const select = get(id);
+    select.replaceChildren();
+    if (roster[venue][k+1]) select.add(new Option('Agrees','yes'));
+    select.add(new Option('Unrecognized','unknown'));
+    select.add(new Option('Blank','blank'));
+    select.add(new Option(venue === 4 ? '5th Avenue' : 'Seattle Rep','other'));
+    select.add(new Option(k ? 'Invalid extension' : 'Invalid format','invalid'));
+    select.value = inputs[i][k];
+    select.onchange = () => {
+      inputs[i][k] = select.value;
+      render();
+    };
+  });
+  render();
+}
+function render() {
+  const i = listing.selectedIndex;
+  const decisions = inputs.map(resolve);
+  const {reason,status,e,p,pairs} = decisions[i];
+  const matched = status === 'matched';
+  const explanations = {
+    invalid:'A malformed contact blocks assignment even if the other contact agrees.',
+    blank:'Neither contact was supplied. There is no evidence to check.',
+    unknown:'No supplied contact belongs to a venue in this roster.',
+    conflict:'Both contacts are known but belong to different venues.',
+    partial: e.length ? 'The email is on file, but the supplied phone is unrecognized.' :
+      'The phone is on file, but the supplied email is unrecognized.',
+    unique: pairs ? 'Both contacts agree and at least one has a single owner.' :
+      'One contact has a single owner. The other field is blank.',
+    shared:'No contact has a single owner. Shared evidence cannot establish a match.',
+    single_contact:'Only one contact is supplied. Strict mode requires both.'
+  };
+  const changed = inputs[i].some((value,k) => value !== cases[i][k+2]);
+  put('mode', changed || strict.checked ? 'Simulated decision' : 'Published case');
+  get('result').dataset.match = matched;
+  put('verdict', matched ? 'Matched' : 'Needs review');
+  put('reason', status + ' · ' + reason);
+  put('explain', explanations[reason]);
+  put('emails', e.length);
+  put('phones', p.length);
+  put('pairs', pairs);
+  const names = [...new Set([...e,...p])].map(row => row[0]);
+  put('owners', matched ? 'Assigned to ' + (e.length === 1 ? e : p)[0][0] :
+    names.length ? 'On file · ' + names.join(' / ') : 'No assignment');
+  const count = status => decisions.filter(row => row.status === status).length;
+  const review = decisions.length - count('matched');
+  put('summary', count('matched') + ' matched · ' + count('ambiguous') + ' ambiguous · ' +
+    count('unmatched') + ' unmatched · ' + review + ' in review');
+  put('filter', all ? 'Show review' : 'Show all 15');
+  put('queueTitle', all ? 'All decisions' : 'Review queue');
+  get('list').replaceChildren();
+  get('strip').replaceChildren();
+  decisions.forEach((row,j) => {
+    const mark = document.createElement('span');
+    mark.className = row.status;
+    get('strip').append(mark);
+    if (!all && row.status === 'matched') return;
+    const item = document.createElement('li');
+    item.className = row.status;
+    const button = document.createElement('button');
+    button.textContent = cases[j][0];
+    button.setAttribute('aria-current', i === j);
+    const code = document.createElement('span');
+    code.textContent = row.reason;
+    button.append(code);
+    button.onclick = () => {
+      listing.selectedIndex = j;
+      display();
+      listing.focus();
+    };
+    item.append(button);
+    get('list').append(item);
+  });
+  if (!review && !all) put('list','No listings need review.');
+}
+function reset() {
+  inputs = cases.map(row => row.slice(2));
+  all = strict.checked = false;
+  listing.selectedIndex = 0;
+  display();
+}
+listing.onchange = display;
+strict.onchange = render;
+get('filter').onclick = () => {
+  all = !all;
+  render();
+};
+get('reset').onclick = reset;
+reset();
+</script>
+</html>
