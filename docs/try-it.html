@@ -90,6 +90,10 @@ footer {padding:23px 0 42px; font-size:14px; justify-content:start; gap:20px; fl
   .controls,.result {padding:17px 15px}
   .counts b {font-size:27px}
 }
+.practice {margin:22px 0;padding:20px;border:1px solid currentColor;border-radius:12px}
+#fiction-roster {display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+#fiction-roster input {color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:9px;width:100%}
+#fiction-roster label {display:block}
 </style>
 <header><b>
 <svg width="35" height="30" viewBox="0 0 35 30" fill="none" stroke="#972e4a" stroke-width="2.5" aria-hidden="true">
@@ -138,6 +142,13 @@ footer {padding:23px 0 42px; font-size:14px; justify-content:start; gap:20px; fl
   <ul id="list" aria-labelledby="queueTitle"></ul>
   <small>The published run matched 7 listings and sent 8 to review. All 15 have known counterparts. These examples cannot predict accuracy on customer records.</small>
 </section>
+<section class="practice"><h2>Try a fictional customer roster</h2>
+<p>Change these fictional contacts to explore the matching rules. Shared contacts never create an automatic match unless at least one agreeing contact is unique. No records leave this page.</p>
+<div id="fiction-roster">
+ <div><b>Customer A</b><label>Email<input id="a-email" value="alex@example.test" autocomplete="off"></label><label>Phone<input id="a-phone" value="2025550101" autocomplete="off"></label></div>
+ <div><b>Customer B</b><label>Email<input id="b-email" value="bea@example.test" autocomplete="off"></label><label>Phone<input id="b-phone" value="2025550101" autocomplete="off"></label></div>
+ <div><b>Guest to resolve</b><label>Email<input id="guest-email" value="" autocomplete="off"></label><label>Phone<input id="guest-phone" value="2025550101" autocomplete="off"></label></div>
+</div><p>Practice accepts blank, simple fictional email addresses and ten-digit fictional NANP phone numbers.</p><strong id="fiction-result" role="status"></strong></section>
 </main>
 <footer>
   <a href="https://github.com/agammann/venue-identity-resolution/blob/ca968ded079e403c9b4689f0fe3089e08c262d45/reports/decisions.csv">Decisions CSV</a>
@@ -307,5 +318,31 @@ get('filter').onclick = () => {
 };
 get('reset').onclick = reset;
 reset();
+
+const fiction = ['a-email','a-phone','b-email','b-phone','guest-email','guest-phone'];
+function practiceResolve() {
+  const values = fiction.map(id => get(id).value.trim());
+  const [ae,ap,be,bp,ge,gp] = values.map((v,i) => i % 2 ? v : v.toLowerCase());
+  const valid = values.every((v,i) => !v || (i%2 ? /^[2-9][0-9]{2}[2-9][0-9]{6}$/.test(v) : /^[a-z0-9]+(?:[._+-][a-z0-9]+)*@example\.test$/i.test(v)));
+  if (!valid) {put('fiction-result','Invalid practice contact; no assignment.');return;}
+  const list = [['Customer A',ae,ap],['Customer B',be,bp]];
+  const e = list.filter(row=>ge && row[1]===ge);
+  const p = list.filter(row=>gp && row[2]===gp);
+  const pairs=e.filter(row=>p.includes(row));
+  let reason;
+  if (!ge && !gp) reason='blank';
+  else if (!e.length && !p.length) reason='unknown';
+  else if (e.length && p.length && !pairs.length) reason='conflict';
+  else if (ge && gp && !pairs.length) reason='partial';
+  else if (e.length===1 || p.length===1) reason='unique';
+  else reason='shared';
+  if (strict.checked && reason==='unique' && !pairs.length) reason='single_contact';
+  put('fiction-result',reason==='unique' ? 'Matched · '+(e.length===1?e:p)[0][0] : 'Needs review · '+reason);
+}
+fiction.forEach(id => get(id).addEventListener('input',practiceResolve));
+strict.addEventListener('change',practiceResolve);
+get('reset').addEventListener('click',()=>{fiction.forEach(id=>get(id).value=get(id).defaultValue);practiceResolve();});
+practiceResolve();
+
 </script>
 </html>
