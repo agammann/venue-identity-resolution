@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
+from html.parser import HTMLParser
 from pathlib import Path
 
 from arena import contacts, evaluate, resolve
@@ -33,6 +34,25 @@ FIFTH, PARAMOUNT, MOORE = PROFILES[:3]
 MEMBER, EMAIL, PHONE = FIFTH
 MATILDA = next(g for g in GUESTS if g[1] == 'Matilda-2015')
 KEY = MATILDA[:2]
+
+
+class PreviewLabelsTest(unittest.TestCase):
+    def test_fictional_contact_inputs_have_distinct_labels(self):
+        class Inputs(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.labels = {}
+
+            def handle_starttag(self, tag, attrs):
+                fields = dict(attrs)
+                if tag == 'input' and fields.get('id'):
+                    self.labels[fields['id']] = fields.get('aria-label')
+
+        parser = Inputs()
+        parser.feed((ROOT / 'docs' / 'try-it.html').read_text(encoding='utf-8'))
+        for prefix, person in [('a', 'Customer A'), ('b', 'Customer B'), ('guest', 'Guest to resolve')]:
+            for field in ('email', 'phone'):
+                self.assertEqual(parser.labels[f'{prefix}-{field}'], f'{field.title()} for {person}')
 
 
 class MatchTests(unittest.TestCase):
